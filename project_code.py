@@ -27,7 +27,7 @@ from numpy.random import Generator, PCG64
 
 
 class eco_sim_basic():
-    def __init__(self, osprey_pairs: int, run_time: int, nruns: int, master_seed: int):
+    def __init__(self, osprey_pairs: int, run_time: int, nruns: int, master_seed: int, food_availability: float):
 
         self.t = 0
         self.run_time = run_time
@@ -37,13 +37,16 @@ class eco_sim_basic():
         # count of osprey pairs
         self.osprey_pairs = osprey_pairs
         self.eco_graph = nx.Graph()
-
         self.data_out = pd.DataFrame()
+
+        # food availability (fish / 10 hour)
+        self.food_availability = food_availability
 
         # egg laying rate
         self.eggless_pairs = []
         self.lam_lay = 1 # to be updated using function defined below
         self.lam_hatch = 0
+        
         self.lam_death_1 = 0
         self.lam_death_2 = 0
         self.lam_death_3 = 0
@@ -55,9 +58,10 @@ class eco_sim_basic():
         self.lam_fledge_4 = 0
 
         # Survival probabilities at different rungs of the pecking order
-        self.survival_prop = [0.9, 0.9, 0.3, 0.1] 
+        
         # chick survival proportion - "C:\Villanova\year_2\semester_1\stoch_modeling\Project\Papers\fmars-10-1284462.pdf" 
         # use this?
+        self.survival_prop = [0, 0, 0, 0]
         
         self.eggs = []
         self.hatched = {1: [], 2: [], 3: [], 4: []} # up to four egg slots, lowest in the pecking order a chick can be is fourth
@@ -71,6 +75,11 @@ class eco_sim_basic():
         self.chicks_dead = 0
         self.chicks_fledged = 0
 
+        self.first_lay_time = 0
+        self.first_hatch_time = 0
+        self.first_fledge_time = 0
+
+
     # Setter to restore start condtions for subsequent runs
     def condition_reset(self):
         self.t = 0
@@ -80,9 +89,18 @@ class eco_sim_basic():
         self.eggless_pairs = []
         self.lam_lay = 1 
         self.lam_hatch = 0
-        self.lam_death = 0
-        self.lam_fledge = 0
-        
+
+        self.lam_death_1 = 0
+        self.lam_death_2 = 0
+        self.lam_death_3 = 0
+        self.lam_death_4 = 0
+
+        self.lam_fledge_1 = 0
+        self.lam_fledge_2 = 0
+        self.lam_fledge_3 = 0
+        self.lam_fledge_4 = 0
+
+        self.survival_prop = [0, 0, 0, 0]
         self.eggs = []
         self.hatched = {1: [], 2: [], 3: [], 4: []}
         self.failed = []
@@ -95,7 +113,11 @@ class eco_sim_basic():
         self.chicks_dead = 0
         self.chicks_fledged = 0
 
-    # Define the network - to start with, isolated family units of a breeding pair and up to 4
+        self.first_lay_time = 0
+        self.first_hatch_time = 0
+        self.first_fledge_time = 0
+
+    # Define the network - isolated family units of a breeding pair and up to 4
     # chicks. Will start as a parent node with four "empty" child rearing slots. Relevant connections
     # defined.
     def graph_setup(self):
@@ -140,6 +162,7 @@ class eco_sim_basic():
             self.eco_graph.nodes[chick]['status'] = 'dead'
             self.deceased.append(chick)
             self.chicks_dead += 1
+
         elif new_status == 'fledged':
             self.eco_graph.nodes[chick]['status'] = 'fledged'
             self.fledged.append(chick)
@@ -178,8 +201,30 @@ class eco_sim_basic():
         self.lam_death_3 = self.lam_fledge_3 / (self.survival_prop[2] / (1-self.survival_prop[2]))
         self.lam_death_4 = self.lam_fledge_4 / (self.survival_prop[3] / (1-self.survival_prop[3]))
 
-    def ocean_health(self):
-        pass 
+    def survival_prob_setter(self):
+        # file:///C:/Villanova/year_2/semester_1/stoch_modeling/Project/Papers/fmars-10-1284462.pdf
+        # Availability of food is a predictor of how many of the osprey chicks will survive to fledge.
+        # If availability == 5, 2.0 out of 2.7 chicks survive (on average) 
+        if self.food_availability >= 5:
+            self.survival_prop = [0.9, 0.9, 0.6, 0.3]
+
+        elif self.food_availability < 5 and self.food_availability >= 4:
+            self.survival_prop = [0.9, 0.8, 0.5, 0.1]
+
+        elif self.food_availability < 4 and self.food_availability >= 3:
+            self.survival_prop = [0.9, 0.7, 0.3, 0.1]
+
+        elif self.food_availability < 3 and self.food_availability >= 2:
+            self.survival_prop = [0.8, 0.5, 0.2, 0.1]
+
+        elif self.food_availability < 2 and self.food_availability >= 1:
+            self.survival_prop = [0.8, 0.3, 0.1, 0.1]
+        
+        # 
+        #
+        # As food scarcity increases, drop offs in survival probability will affect younger siblings first
+        # 
+
 
     def waiting_time(self, run: int):    
         if self.lam_lay != 0:
@@ -193,23 +238,23 @@ class eco_sim_basic():
         if lam == 0:
             return 'nothing', self.run_time - self.t
 
-        rg = Generator(PCG64(self.master_seed))
-        u1 = 1. - rg.random(1)
-        tau = -np.log(u1) / lam
+        rng = np.random.default_rng(seed=self.master_seed)
+        tau = rng.exponential(scale=1.0 / lam)
 
         probs = [vars(self)[key]/lam for key in vars(self).keys() if re.match('.*lam.*', key)]
         events  = [key for key in vars(self).keys() if re.match('.*lam.*', key)]
         selected_event = re.sub(r'lam\_', '', random.choices(events, weights=probs, k=1)[0])
-        print(selected_event, u1, lam, tau[0])
-        return selected_event, tau[0]
+        
+        return selected_event, tau
 
     def execute_step(self, run: int):
         event, tau = self.waiting_time(run)
-        #print(self.t, event)
 
         # egg laying event - select a random pair from our population of breeding pairs with no 
         # eggs. they will lay between 1 and 4 eggs
         if event == 'lay':
+            if self.eggs_laid == 0:
+                self.first_lay_time = self.t
             pair = random.choice(self.eggless_pairs)
             number_of_eggs = random.choices([1,2,3,4], weights=[0.025, 0.025,0.8,0.05], k=1)[0]
             chicks = list(self.eco_graph.neighbors(pair))
@@ -221,12 +266,15 @@ class eco_sim_basic():
                 else:
                     self.eco_graph.nodes[chicks[i-1]]['status'] = 'not-taken'
 
+        # Hacth event 
         elif event == 'hatch':
             # https://pmc.ncbi.nlm.nih.gov/articles/PMC3497133/
             chick = random.choice(self.eggs)
             sucessful_hatch = random.choices(['y', 'n'], [0.7, 0.3], k=1)[0]
 
             if sucessful_hatch=='y':
+                if self.eggs_hatched == 0:
+                    self.first_hatch_time = self.t
                 self.eco_graph.nodes[chick]['status'] = 'chick'
                 possible_siblings = nx.single_source_shortest_path_length(self.eco_graph, chick, cutoff=2)
 
@@ -254,6 +302,8 @@ class eco_sim_basic():
             self.reorder_siblings(chick, 'dead')
 
         elif re.match('.*fledge.*', event):
+            if self.first_fledge_time == 0:
+                self.first_fledge_time = self.t
             sibling_group = int(re.findall(r'\d+', event)[0])
                         # Sample from the appropriate group:
             chick = random.choice(self.hatched[sibling_group])
@@ -266,23 +316,26 @@ class eco_sim_basic():
                                   'died': len(self.deceased),
                                   'fledged': len(self.fledged)}])
 
+        # Snapshot is the state of the system at a given point in time - perhaps not the most useful summary info:
+        
         self.data_out = pd.concat([self.data_out, snapshot]).reset_index(drop=True)
         self.t = self.t + tau
 
     def runner(self, run: int):
         self.graph_setup()
+        self.survival_prob_setter()
 
         while self.t < self.run_time:
             self.execute_step(run)
         
-        run_results = pd.DataFrame([{'run': run, 'total_eggs': self.eggs_laid, 'total_hatches': self.eggs_hatched, 'total_failed_eggs': self.eggs_failed, 'total_chicks_dead': self.chicks_dead, 'total_chicks_fledged': self.chicks_fledged, 'unhatched_eggs': sum([len(hatched) for hatched in self.hatched.values()])}])
+        run_results = pd.DataFrame([{'run': run, 'eggless': len(self.eggless_pairs), 'total_eggs': self.eggs_laid, 'total_hatches': self.eggs_hatched, 'total_failed_eggs': self.eggs_failed, 'total_chicks_dead': self.chicks_dead, 'total_chicks_fledged': self.chicks_fledged, 'chicks': sum([len(hatched) for hatched in self.hatched.values()]), 'eggs': len(self.eggs)}])
         #run_results.to_excel('test_pecking_order.xlsx')
         return run_results
     
     def multi_run(self):    
         multi_run_results = pd.DataFrame()
         for i in range(0, self.nruns):
-            # print(i)
+            print(i)
             run_results = self.runner(i)
             multi_run_results = pd.concat([multi_run_results, run_results]).reset_index(drop=True)
             self.condition_reset()
@@ -292,8 +345,8 @@ class eco_sim_basic():
         multi_run_results.to_excel('multi_run.xlsx')
 
 def main():
-    sim = eco_sim_basic(20, 200, 100, 1234)
-    sim.runner(1)
+    sim = eco_sim_basic(20, 200, 100, 1234, 1)
+    sim.multi_run()
 
 if __name__ == '__main__':
     main()
