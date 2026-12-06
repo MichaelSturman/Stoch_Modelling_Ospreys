@@ -324,6 +324,8 @@ class eco_sim_basic():
         self.data_out = pd.concat([self.data_out, snapshot]).reset_index(drop=True)
         self.t = self.t + tau
 
+
+
     def runner(self, run: int):
         self.graph_setup()
         self.survival_prob_setter()
