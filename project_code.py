@@ -219,10 +219,10 @@ class eco_sim_basic():
             self.survival_prop = [0.75, 0.4, 0.2, 0.1]
 
         elif self.food_availability < 2 and self.food_availability >= 1:
-            self.survival_prop = [0.7, 0.3, 0.1, 0.1]
+            self.survival_prop = [0.5, 0.3, 0.1, 0.1]
 
         elif self.food_availability < 1 and self.food_availability >= 0.5:
-            self.survival_prop = [0.5, 0.1, 0.01, 0.01]
+            self.survival_prop = [0.3, 0.1, 0.01, 0.01]
         
         # 
         #
@@ -279,6 +279,12 @@ class eco_sim_basic():
                 self.first_hatch_time = self.t
             self.eco_graph.nodes[chick]['status'] = 'chick'
             possible_siblings = nx.single_source_shortest_path_length(self.eco_graph, chick, cutoff=2)
+
+            time_to_fledge = random.gauss(50, 5)
+            self.eco_graph.nodes[chick]['fledge_time'] = self.t+time_to_fledge
+            # print(self.t, time_to_fledge)
+            # print(self.eco_graph.nodes[chick]['fledge_time'])
+
 
             # Birth order (number of chicks that have been born before this one, including dead siblings)
             # Current order - where the chick sits in the hierarchy of it's surviving siblings
@@ -343,26 +349,22 @@ class eco_sim_basic():
             #print(i)
             self.run_append += 1
             run_results = self.runner(i)
-            multi_run_results = pd.concat([multi_run_results, run_results]).reset_index(drop=True)
-            first_time_curr = pd.DataFrame([{'first_lay_time': self.first_lay_time, 'first_hatch_time': self.first_hatch_time, 'first_fledge_time': self.first_fledge_time}])
-            time_snapshots = pd.concat([time_snapshots, first_time_curr])
+            multi_run_results = pd.concat([multi_run_results, run_results.tail(1)]).reset_index(drop=True)
             self.condition_reset()
 
-        # print(multi_run_results)
-        # print(multi_run_results[['total_eggs', 'total_chicks_fledged', 'total_failed_eggs', 'total_chicks_dead']].mean())
-        print(time_snapshots.reset_index(drop=True))
         return multi_run_results
-        #multi_run_results.to_excel('multi_run.xlsx')
 
     def multi_run_feed(self, food_values: list):
+        output_full = pd.DataFrame()
         for food_value in food_values:
             self.food_availability = food_value
-
-            print(self.food_availability)
             results_curr = self.multi_run()
-            print(results_curr.tail(1))
-            print((results_curr.iloc[-1,6] + results_curr.iloc[-1,7])/self.osprey_pairs)
+            results_curr['checks_per_pair'] = (results_curr['chicks'] + results_curr['total_chicks_fledged'])/self.osprey_pairs
+            output_curr = pd.DataFrame([{'food_val': food_value,'chicks_pp': results_curr['checks_per_pair'].mean(), 'chicks_pp_var': results_curr['checks_per_pair'].var(), 'chicks_pp_se': results_curr['checks_per_pair'].var()**0.5/220**0.5}])
+            output_full = pd.concat([output_full, output_curr]).reset_index(drop=True)
 
+        output_full.to_excel('poisson_model_results.xlsx')
+        print(output_full)
 def main():
     sim = eco_sim_basic(20, 300, 220, 1234, 1)
     sim.multi_run_feed([5.5,4.5,3.5,2.5,1.5,0.5])
