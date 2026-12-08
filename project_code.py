@@ -346,24 +346,35 @@ class eco_sim_basic():
         multi_run_results = pd.DataFrame()
         time_snapshots = pd.DataFrame()
         for i in range(0, self.nruns):
-            #print(i)
+            print(i)
             self.run_append += 1
             run_results = self.runner(i)
             multi_run_results = pd.concat([multi_run_results, run_results.tail(1)]).reset_index(drop=True)
+            time_curr = pd.DataFrame([{'first_lay': self.first_lay_time,'first_hatch': self.first_hatch_time, 'first_fledge': self.first_fledge_time}])
+            time_snapshots = pd.concat([time_snapshots, time_curr]).reset_index(drop=True)
             self.condition_reset()
 
-        return multi_run_results
+        return multi_run_results, time_snapshots
 
     def multi_run_feed(self, food_values: list):
         output_full = pd.DataFrame()
+        times_full = pd.DataFrame()
         for food_value in food_values:
+            print(food_value)
             self.food_availability = food_value
-            results_curr = self.multi_run()
+
+            sim_curr = self.multi_run()
+            results_curr = sim_curr[0]
             results_curr['checks_per_pair'] = (results_curr['chicks'] + results_curr['total_chicks_fledged'])/self.osprey_pairs
-            output_curr = pd.DataFrame([{'food_val': food_value,'chicks_pp': results_curr['checks_per_pair'].mean(), 'chicks_pp_var': results_curr['checks_per_pair'].var(), 'chicks_pp_se': results_curr['checks_per_pair'].var()**0.5/220**0.5}])
+            output_curr = pd.DataFrame([{'food_val': food_value,'chicks_pp': results_curr['checks_per_pair'].mean(), 'chicks_pp_var': results_curr['checks_per_pair'].var(), 'chicks_pp_se': results_curr['checks_per_pair'].var()**0.5/self.nruns**0.5}])
             output_full = pd.concat([output_full, output_curr]).reset_index(drop=True)
 
+            times_curr = sim_curr[1]
+            times_run = pd.DataFrame([{'food_val': food_value, 'fledge_time': times_curr['first_fledge'].mean(), 'fledge_time_var': times_curr['first_fledge'].var(), 'fledge_time_se': times_curr['first_fledge'].var()**0.5 / self.nruns**0.5}])
+            times_full = pd.concat([times_full, times_run]).reset_index(drop=True)
+        
         output_full.to_excel('poisson_model_results.xlsx')
+        print(times_full)
         print(output_full)
 def main():
     sim = eco_sim_basic(20, 300, 220, 1234, 1)
